@@ -88,6 +88,20 @@ export const empleadosAPI = {
 
 export const statsAPI = {
   getDashboard: () => request('/stats/dashboard'),
+  getIngresos: (desde, hasta) => {
+    const params = new URLSearchParams();
+    if (desde) params.set('desde', desde);
+    if (hasta) params.set('hasta', hasta);
+    const qs = params.toString();
+    return request(`/stats/ingresos${qs ? `?${qs}` : ''}`);
+  },
+  getCancelaciones: (desde, hasta) => {
+    const params = new URLSearchParams();
+    if (desde) params.set('desde', desde);
+    if (hasta) params.set('hasta', hasta);
+    const qs = params.toString();
+    return request(`/stats/cancelaciones${qs ? `?${qs}` : ''}`);
+  },
 };
 
 export const hotelAPI = {

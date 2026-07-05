@@ -166,11 +166,18 @@ export const crear = async ({
     numHuespedes,
     total,
     habitacionesAsignadas,
+    inicioConsulta = null,
 }) => {
     const conn = await pool.getConnection();
     const codigoReserva = generarCodigoReserva();
     const numeroFactura = generarNumeroFactura();
     const referenciaPago = `SIM-${codigoReserva}`;
+
+    const inicioConsultaDb = inicioConsulta ? new Date(inicioConsulta) : null;
+    const inicioValido =
+        inicioConsultaDb && !Number.isNaN(inicioConsultaDb.getTime())
+            ? inicioConsultaDb
+            : null;
 
     try {
         await conn.beginTransaction();
@@ -185,11 +192,12 @@ export const crear = async ({
                 fecha_checkout,
                 num_huespedes,
                 total,
-                estado
+                estado,
+                inicio_consulta
             )
-            VALUES (?, NULL, ?, ?, ?, ?, ?, 'confirmada')
+            VALUES (?, NULL, ?, ?, ?, ?, ?, 'confirmada', ?)
             `,
-            [clienteId, codigoReserva, checkin, checkout, numHuespedes, total]
+            [clienteId, codigoReserva, checkin, checkout, numHuespedes, total, inicioValido]
         );
 
         const idReserva = resResult.insertId;
@@ -253,6 +261,7 @@ export const listar = async () => {
         SELECT
             r.id_reserva,
             r.codigo_reserva,
+            r.fecha_reserva,
             r.fecha_checkin,
             r.fecha_checkout,
             r.num_huespedes,

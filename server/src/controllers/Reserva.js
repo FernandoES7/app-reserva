@@ -18,7 +18,7 @@ import * as CancelacionModel from '../models/Cancelacion.js';
   }
 */
 export const crearReserva = async (req, res) => {
-  const { cliente: datosCliente, checkin, checkout, numHuespedes, seleccion } = req.body;
+  const { cliente: datosCliente, checkin, checkout, numHuespedes, seleccion, inicioConsulta } = req.body;
 
   if (!datosCliente?.email || !checkin || !checkout || !seleccion?.length) {
     return res.status(400).json({ ok: false, message: 'Datos incompletos' });
@@ -62,7 +62,8 @@ export const crearReserva = async (req, res) => {
       checkout,
       numHuespedes,
       total: totalCalculado,
-      habitacionesAsignadas
+      habitacionesAsignadas,
+      inicioConsulta: inicioConsulta || null,
     });
 
     res.status(201).json({ ok: true, data: reserva });
@@ -97,6 +98,7 @@ const formatReservaListado = (row) => ({
   nombre_cliente: `${row.cliente_nombre || row.cliente || ''} ${row.cliente_apellido || ''}`.trim(),
   email_cliente: row.cliente_email,
   habitacion_nombre: row.habitaciones || null,
+  fecha_reserva: formatFecha(row.fecha_reserva),
   check_in: formatFecha(row.fecha_checkin),
   check_out: formatFecha(row.fecha_checkout),
   huespedes: row.num_huespedes,

@@ -1,8 +1,228 @@
 import pool from '../database/connection.js';
 
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const DIAS_SEMANA = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+const toDateStr = (value) => {
+    if (!value) return null;
+    if (value instanceof Date) return value.toISOString().slice(0, 10);
+    return String(value).slice(0, 10);
+};
+
+const expandNights = (checkin, checkout) => {
+    const nights = [];
+    const start = new Date(`${toDateStr(checkin)}T00:00:00`);
+    const end = new Date(`${toDateStr(checkout)}T00:00:00`);
+    const cur = new Date(start);
+
+    while (cur < end) {
+        nights.push(cur.toISOString().slice(0, 10));
+        cur.setDate(cur.getDate() + 1);
+    }
+
+    return nights;
+};
+
+const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
+
+const calcRevparAdr = async (year, month) => {
+    const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
+    const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth(year, month)).padStart(2, '0')}`;
+
+    const [[{ habitacionesDisponibles }]] = await pool.query(
+        `
+        SELECT COUNT(*) AS habitacionesDisponibles
+        FROM habitacion
+        WHERE estado != 'mantenimiento'
+        `
+    );
+
+    const [filas] = await pool.query(
+        `
+        SELECT
+            rh.id_habitacion,
+            rh.precio_noche,
+            r.fecha_checkin,
+            r.fecha_checkout
+        FROM reserva_habitacion rh
+        INNER JOIN reserva r ON r.id_reserva = rh.id_reserva
+        WHERE r.estado IN ('confirmada', 'completada')
+          AND r.fecha_checkin <= ?
+          AND r.fecha_checkout > ?
+        `,
+        [monthEnd, monthStart]
+    );
+
+    let ingresoTotal = 0;
+    let nochesVendidas = 0;
+    const ingresoPorDia = {};
+
+    for (const fila of filas) {
+        const precio = Number(fila.precio_noche);
+        for (const noche of expandNights(fila.fecha_checkin, fila.fecha_checkout)) {
+            if (noche >= monthStart && noche <= monthEnd) {
+                ingresoTotal += precio;
+                nochesVendidas += 1;
+                ingresoPorDia[noche] = (ingresoPorDia[noche] || 0) + precio;
+            }
+        }
+    }
+
+    const diasMes = daysInMonth(year, month);
+    const habitaciones = Number(habitacionesDisponibles) || 1;
+
+    const revpar =
+        ingresoTotal / (habitaciones * diasMes);
+
+    const adr = nochesVendidas > 0 ? ingresoTotal / nochesVendidas : 0;
+
+    return {
+        revpar: Math.round(revpar * 100) / 100,
+        adr: Math.round(adr * 100) / 100,
+        ingresoTotal: Math.round(ingresoTotal * 100) / 100,
+        nochesVendidas,
+        habitacionesDisponibles: habitaciones,
+    };
+};
+
+const calcDensidadDemanda = async (year, month) => {
+    const [filas] = await pool.query(
+        `
+        SELECT
+            DAYOFWEEK(fecha_reserva) AS dia_semana,
+            COUNT(*) AS total
+        FROM reserva
+        WHERE estado != 'cancelada'
+          AND YEAR(fecha_reserva) = ?
+          AND MONTH(fecha_reserva) = ?
+        GROUP BY DAYOFWEEK(fecha_reserva)
+        `,
+        [year, month]
+    );
+
+    const porDia = Object.fromEntries(
+        filas.map((f) => [Number(f.dia_semana), Number(f.total)])
+    );
+
+    const totalMes = Object.values(porDia).reduce((sum, n) => sum + n, 0);
+
+    const densidad = [1, 2, 3, 4, 5, 6, 7].map((dow) => {
+        const count = porDia[dow] || 0;
+        return {
+            dia: DIAS_SEMANA[dow - 1],
+            diaNum: dow,
+            total: count,
+            pct: totalMes > 0 ? Math.round((count / totalMes) * 100) : 0,
+        };
+    });
+
+    const pico = densidad.reduce(
+        (max, item) => (item.pct > max.pct ? item : max),
+        { dia: '—', pct: 0, total: 0 }
+    );
+
+    return { densidad, pico, totalMes };
+};
+
+const calcTasaErrores = async (year, month) => {
+    const [[{ totalReservas }]] = await pool.query(
+        `
+        SELECT COUNT(*) AS totalReservas
+        FROM reserva
+        WHERE YEAR(fecha_reserva) = ?
+          AND MONTH(fecha_reserva) = ?
+        `,
+        [year, month]
+    );
+
+    const [[{ incidencias }]] = await pool.query(
+        `
+        SELECT COUNT(DISTINCT r.id_reserva) AS incidencias
+        FROM reserva r
+        WHERE r.estado NOT IN ('cancelada')
+          AND YEAR(r.fecha_reserva) = ?
+          AND MONTH(r.fecha_reserva) = ?
+          AND EXISTS (
+            SELECT 1
+            FROM reserva_habitacion rh1
+            INNER JOIN reserva_habitacion rh2
+                ON rh1.id_habitacion = rh2.id_habitacion
+                AND rh1.id_reserva != rh2.id_reserva
+            INNER JOIN reserva r2 ON r2.id_reserva = rh2.id_reserva
+            WHERE rh1.id_reserva = r.id_reserva
+              AND r2.estado NOT IN ('cancelada')
+              AND r.fecha_checkin < r2.fecha_checkout
+              AND r.fecha_checkout > r2.fecha_checkin
+          )
+        `,
+        [year, month]
+    );
+
+    const total = Number(totalReservas);
+    const errores = Number(incidencias);
+    const tasa = total > 0 ? Math.round((errores / total) * 10000) / 100 : 0;
+
+    return { tasa, incidencias: errores, totalReservas: total };
+};
+
+const formatTmcrSegundos = (segundos) => {
+    const s = Math.round(Number(segundos) || 0);
+    if (s <= 0) return { segundos: 0, etiqueta: '—' };
+    if (s < 60) return { segundos: s, etiqueta: `${s} seg` };
+    const min = Math.floor(s / 60);
+    const rest = s % 60;
+    if (min < 60) {
+        return {
+            segundos: s,
+            etiqueta: rest > 0 ? `${min} min ${rest} seg` : `${min} min`,
+        };
+    }
+    const hrs = Math.floor(min / 60);
+    const minRest = min % 60;
+    return {
+        segundos: s,
+        etiqueta: minRest > 0 ? `${hrs} h ${minRest} min` : `${hrs} h`,
+    };
+};
+
+const calcTmcr = async (year, month) => {
+    const [[row]] = await pool.query(
+        `
+        SELECT
+            COUNT(*) AS totalConDatos,
+            COALESCE(AVG(
+                TIMESTAMPDIFF(SECOND, r.inicio_consulta, p.fecha)
+            ), 0) AS promedioSegundos
+        FROM reserva r
+        INNER JOIN factura f ON f.id_reserva = r.id_reserva
+        INNER JOIN pago p ON p.id_factura = f.id_factura AND p.estado = 'completado'
+        WHERE r.inicio_consulta IS NOT NULL
+          AND r.estado IN ('confirmada', 'completada')
+          AND YEAR(r.fecha_reserva) = ?
+          AND MONTH(r.fecha_reserva) = ?
+          AND p.fecha >= r.inicio_consulta
+        `,
+        [year, month]
+    );
+
+    const total = Number(row.totalConDatos);
+    const promedioSegundos = total > 0 ? Number(row.promedioSegundos) : null;
+    const formateado = promedioSegundos != null
+        ? formatTmcrSegundos(promedioSegundos)
+        : { segundos: null, etiqueta: '—' };
+
+    return {
+        tmcrSegundos: formateado.segundos,
+        tmcrEtiqueta: formateado.etiqueta,
+        reservasConTmcr: total,
+    };
+};
 
 export const getDashboard = async () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+
     const [[totales]] = await pool.query(
         `
         SELECT COUNT(*) AS total
@@ -50,11 +270,245 @@ export const getDashboard = async () => {
         pct: Math.round((f.total / maxMes) * 100),
     }));
 
+    const [revparAdr, densidadDemanda, tasaErrores, tmcr] = await Promise.all([
+        calcRevparAdr(year, month),
+        calcDensidadDemanda(year, month),
+        calcTasaErrores(year, month),
+        calcTmcr(year, month),
+    ]);
+
     return {
         totalReservas: Number(totales.total),
         habitacionesActivas: Number(habitaciones.total),
         huespedesMes: Number(mesActual.huespedes),
         ingresosMes: Number(mesActual.ingresos),
         mensual,
+        indicadores: {
+            revpar: revparAdr.revpar,
+            adr: revparAdr.adr,
+            ingresoHabitacionesMes: revparAdr.ingresoTotal,
+            nochesVendidasMes: revparAdr.nochesVendidas,
+            densidadDemanda: densidadDemanda.densidad,
+            picoDemanda: densidadDemanda.pico,
+            reservasMes: densidadDemanda.totalMes,
+            tasaErroresInventario: tasaErrores.tasa,
+            incidenciasInventario: tasaErrores.incidencias,
+            reservasEvaluadasErrores: tasaErrores.totalReservas,
+            tmcrSegundos: tmcr.tmcrSegundos,
+            tmcrEtiqueta: tmcr.tmcrEtiqueta,
+            reservasConTmcr: tmcr.reservasConTmcr,
+            mesReferencia: `${MESES[month - 1]} ${year}`,
+        },
+    };
+};
+
+const countDaysInclusive = (desde, hasta) => {
+    const start = new Date(`${desde}T00:00:00`);
+    const end = new Date(`${hasta}T00:00:00`);
+    return Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1;
+};
+
+const resolveRangoFechas = async (desde, hasta) => {
+    if (desde && hasta) {
+        const from = desde <= hasta ? desde : hasta;
+        const to = desde <= hasta ? hasta : desde;
+        return { from, to, sinFiltro: false };
+    }
+
+    if (desde || hasta) {
+        const d = desde || hasta;
+        return { from: d, to: d, sinFiltro: false };
+    }
+
+    const [[bounds]] = await pool.query(
+        `
+        SELECT
+            MIN(fecha_reserva) AS minFecha,
+            MAX(fecha_reserva) AS maxFecha
+        FROM reserva
+        `
+    );
+
+    if (!bounds?.minFecha) {
+        const today = new Date().toISOString().slice(0, 10);
+        return { from: today, to: today, sinFiltro: true };
+    }
+
+    return {
+        from: toDateStr(bounds.minFecha),
+        to: toDateStr(bounds.maxFecha),
+        sinFiltro: true,
+    };
+};
+
+export const getIngresosPorRango = async (desde, hasta) => {
+    const { from, to, sinFiltro } = await resolveRangoFechas(desde, hasta);
+
+    const [rows] = await pool.query(
+        `
+        SELECT
+            DATE(fecha_reserva) AS fecha,
+            COUNT(*) AS cantidad,
+            COALESCE(SUM(total), 0) AS total
+        FROM reserva
+        WHERE estado IN ('confirmada', 'completada')
+          AND fecha_reserva >= ?
+          AND fecha_reserva <= ?
+        GROUP BY DATE(fecha_reserva)
+        ORDER BY total DESC, fecha ASC
+        `,
+        [from, to]
+    );
+
+    const ingresosPorDia = rows.map((row) => ({
+        fecha: toDateStr(row.fecha),
+        cantidad: Number(row.cantidad),
+        total: Math.round(Number(row.total) * 100) / 100,
+    }));
+
+    const ingresoTotal = ingresosPorDia.reduce((sum, d) => sum + d.total, 0);
+    const diasEnRango = countDaysInclusive(from, to);
+    const diasConIngreso = ingresosPorDia.length;
+
+    const totalesDiarios = ingresosPorDia.map((d) => d.total);
+    const ingresoMaximo = totalesDiarios.length > 0 ? Math.max(...totalesDiarios) : 0;
+    const ingresoMinimo = totalesDiarios.length > 0 ? Math.min(...totalesDiarios) : 0;
+    const ingresoPromedio = diasEnRango > 0
+        ? Math.round((ingresoTotal / diasEnRango) * 100) / 100
+        : 0;
+
+    const top3Dias = ingresosPorDia.slice(0, 3);
+
+    return {
+        desde: from,
+        hasta: to,
+        sinFiltroFecha: sinFiltro,
+        ingresoMaximo,
+        ingresoMinimo,
+        ingresoPromedio,
+        ingresoTotal,
+        diasEnRango,
+        diasConIngreso,
+        totalReservas: ingresosPorDia.reduce((sum, d) => sum + d.cantidad, 0),
+        top3Dias,
+        ingresosPorDia,
+    };
+};
+
+export const getCancelacionesPorRango = async (desde, hasta) => {
+    const { from, to, sinFiltro } = await resolveRangoFechas(desde, hasta);
+
+    const [[totales]] = await pool.query(
+        `
+        SELECT COUNT(*) AS total
+        FROM reserva
+        WHERE fecha_reserva >= ?
+          AND fecha_reserva <= ?
+        `,
+        [from, to]
+    );
+
+    const [[canceladas]] = await pool.query(
+        `
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(total), 0) AS monto
+        FROM reserva
+        WHERE estado = 'cancelada'
+          AND fecha_reserva >= ?
+          AND fecha_reserva <= ?
+        `,
+        [from, to]
+    );
+
+    const [filas] = await pool.query(
+        `
+        SELECT
+            r.id_reserva AS id,
+            r.codigo_reserva AS codigo,
+            r.fecha_reserva,
+            r.fecha_checkin AS check_in,
+            r.fecha_checkout AS check_out,
+            r.num_huespedes AS huespedes,
+            r.total,
+            r.estado,
+            c.nombre AS nombre_cliente,
+            c.email AS email_cliente,
+            COALESCE(can.motivo, 'Sin motivo registrado') AS motivo,
+            can.fecha AS fecha_cancelacion,
+            GROUP_CONCAT(DISTINCT th.nombre ORDER BY th.nombre SEPARATOR ', ') AS habitacion_nombre
+        FROM reserva r
+        INNER JOIN cliente c ON c.id_cliente = r.id_cliente
+        LEFT JOIN cancelacion can ON can.id_reserva = r.id_reserva
+        LEFT JOIN reserva_habitacion rh ON rh.id_reserva = r.id_reserva
+        LEFT JOIN habitacion h ON h.id_habitacion = rh.id_habitacion
+        LEFT JOIN tipo_habitacion th ON th.id_tipo = h.id_tipo
+        WHERE r.estado = 'cancelada'
+          AND r.fecha_reserva >= ?
+          AND r.fecha_reserva <= ?
+        GROUP BY r.id_reserva, can.id_cancelacion
+        ORDER BY r.fecha_reserva DESC, r.id_reserva DESC
+        `,
+        [from, to]
+    );
+
+    const [motivos] = await pool.query(
+        `
+        SELECT
+            COALESCE(NULLIF(TRIM(can.motivo), ''), 'Sin motivo registrado') AS motivo,
+            COUNT(*) AS total
+        FROM reserva r
+        LEFT JOIN cancelacion can ON can.id_reserva = r.id_reserva
+        WHERE r.estado = 'cancelada'
+          AND r.fecha_reserva >= ?
+          AND r.fecha_reserva <= ?
+        GROUP BY COALESCE(NULLIF(TRIM(can.motivo), ''), 'Sin motivo registrado')
+        ORDER BY total DESC, motivo ASC
+        LIMIT 3
+        `,
+        [from, to]
+    );
+
+    const totalReservas = Number(totales.total);
+    const totalCanceladas = Number(canceladas.total);
+    const montoNoCobrado = Math.round(Number(canceladas.monto) * 100) / 100;
+    const tasaCancelacion = totalReservas > 0
+        ? Math.round((totalCanceladas / totalReservas) * 10000) / 100
+        : 0;
+
+    const reservasCanceladas = filas.map((row) => ({
+        id: row.id,
+        codigo: row.codigo,
+        fecha_reserva: toDateStr(row.fecha_reserva),
+        check_in: toDateStr(row.check_in),
+        check_out: toDateStr(row.check_out),
+        huespedes: row.huespedes,
+        total: Math.round(Number(row.total) * 100) / 100,
+        estado: row.estado,
+        nombre_cliente: row.nombre_cliente,
+        email_cliente: row.email_cliente,
+        habitacion_nombre: row.habitacion_nombre,
+        motivo: row.motivo,
+        fecha_cancelacion: toDateStr(row.fecha_cancelacion),
+    }));
+
+    const top3Motivos = motivos.map((m) => ({
+        motivo: m.motivo,
+        total: Number(m.total),
+        pct: totalCanceladas > 0
+            ? Math.round((Number(m.total) / totalCanceladas) * 100)
+            : 0,
+    }));
+
+    return {
+        desde: from,
+        hasta: to,
+        sinFiltroFecha: sinFiltro,
+        totalCanceladas,
+        montoNoCobrado,
+        tasaCancelacion,
+        totalReservas,
+        reservasCanceladas,
+        top3Motivos,
     };
 };

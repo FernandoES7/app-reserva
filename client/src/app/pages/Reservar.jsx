@@ -8,6 +8,8 @@ import { Step2DatosPersonales } from '../components/reservar/Step2DatosPersonale
 import { Step3Pago } from '../components/reservar/Step3Pago';
 import { Step4Confirmacion } from '../components/reservar/Step4Confirmacion';
 
+const TMCR_SESSION_KEY = 'hostal_inicio_consulta';
+
 function buildEstadoInicial(user) {
   const partes = (user?.name || '').trim().split(/\s+/);
   return {
@@ -34,6 +36,18 @@ export function Reservar() {
   const [reserva, setReserva] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState(null);
+  const [inicioConsulta, setInicioConsulta] = useState(() => {
+    const stored = sessionStorage.getItem(TMCR_SESSION_KEY);
+    return stored || null;
+  });
+
+  const registrarInicioConsulta = () => {
+    if (inicioConsulta) return inicioConsulta;
+    const ts = new Date().toISOString();
+    sessionStorage.setItem(TMCR_SESSION_KEY, ts);
+    setInicioConsulta(ts);
+    return ts;
+  };
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -105,9 +119,12 @@ export function Reservar() {
         checkout: datos.checkout,
         numHuespedes: datos.huespedes,
         seleccion: seleccionArray,
+        inicioConsulta: inicioConsulta || undefined,
       });
 
       setReserva(res.data);
+      sessionStorage.removeItem(TMCR_SESSION_KEY);
+      setInicioConsulta(null);
       setStep(4);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) {
@@ -135,6 +152,7 @@ export function Reservar() {
             <Step1Fechas
               datos={datos}
               onDatosChange={actualizar}
+              onInicioConsulta={registrarInicioConsulta}
               onSiguiente={() => setStep(2)}
               onCancelar={() => navigate('/')}
             />

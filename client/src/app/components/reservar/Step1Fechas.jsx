@@ -20,7 +20,7 @@ const diffDias = (a, b) => {
   );
 };
 
-export function Step1Fechas({ datos, onDatosChange, onSiguiente, onCancelar }) {
+export function Step1Fechas({ datos, onDatosChange, onInicioConsulta, onSiguiente, onCancelar }) {
   const { checkin, checkout, huespedes, seleccion } = datos;
   const [cargandoRooms, setCargandoRooms] = useState(false);
   const [error, setError] = useState(null);
@@ -31,6 +31,7 @@ export function Step1Fechas({ datos, onDatosChange, onSiguiente, onCancelar }) {
 
   const buscar = useCallback(async () => {
     if (!checkin || !checkout || noches <= 0) return;
+    onInicioConsulta?.();
     setCargandoRooms(true);
     setError(null);
     try {
@@ -51,7 +52,7 @@ export function Step1Fechas({ datos, onDatosChange, onSiguiente, onCancelar }) {
     } finally {
       setCargandoRooms(false);
     }
-  }, [checkin, checkout, noches, seleccion, onDatosChange]);
+  }, [checkin, checkout, noches, seleccion, onDatosChange, onInicioConsulta]);
 
   const totalHabitaciones = Object.values(seleccion).reduce((a, b) => a + b, 0);
   const totalPagar = tiposDisponibles.reduce(
