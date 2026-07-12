@@ -352,6 +352,183 @@ export function printReservasReport(data) {
   printHtmlDocument(buildReservasReportHtml(data));
 }
 
+export function buildResumenGeneralReportHtml({ hotel, stats, kpi }) {
+  const hoy = stats.resumenHoy || {};
+  const mes = stats.resumenMes || {};
+
+  const densidadRows = (kpi.densidadDemanda || [])
+    .map((d) => `
+      <tr>
+        <td>${esc(d.dia)}</td>
+        <td style="text-align:center;">${d.total}</td>
+        <td style="text-align:right;font-weight:700;color:#1e3a5f;">${d.pct}%</td>
+      </tr>
+    `)
+    .join('');
+
+  const resumenHoyRows = [
+    ['Fecha', formatFecha(hoy.fecha)],
+    ['Reservas creadas', hoy.totalReservas ?? '—'],
+    ['Sin cancelar', hoy.reservasEfectivas ?? '—'],
+    ['Huéspedes', hoy.huespedes ?? '—'],
+    ['Ingresos', hoy.ingresos != null ? `S/ ${Number(hoy.ingresos).toLocaleString('es-PE', { minimumFractionDigits: 2 })}` : '—'],
+    ['Canceladas', hoy.canceladas ?? '—'],
+  ]
+    .map(([label, value]) => `
+      <div class="row"><dt>${esc(label)}:</dt><dd><strong>${esc(value)}</strong></dd></div>
+    `)
+    .join('');
+
+  const resumenMesRows = [
+    ['Total reservas', mes.totalReservas ?? stats.totalReservas ?? '—'],
+    ['Reservas activas', mes.reservasActivas ?? '—'],
+    ['Habitaciones activas', stats.habitacionesActivas ?? '—'],
+    ['Huéspedes', mes.huespedes ?? stats.huespedesMes ?? '—'],
+    ['Ingresos', mes.ingresos != null ? `S/ ${Number(mes.ingresos).toLocaleString('es-PE', { minimumFractionDigits: 2 })}` : stats.ingresosMes != null ? `S/ ${Number(stats.ingresosMes).toLocaleString('es-PE')}` : '—'],
+    ['Canceladas', mes.canceladas ?? '—'],
+  ]
+    .map(([label, value]) => `
+      <div class="row"><dt>${esc(label)}:</dt><dd><strong>${esc(value)}</strong></dd></div>
+    `)
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Reporte resumen general</title>
+  <style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; font-size:13px; color:#374151; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .wrap { display:flex; min-height:0; }
+    .sidebar { width:36px; background:#1e3a5f; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+    .sidebar span { color:#fff; font-weight:800; font-size:12px; letter-spacing:0.35em; writing-mode:vertical-rl; transform:rotate(180deg); }
+    .content { flex:1; padding:20px 24px; }
+    header { border-bottom:2px solid #1e3a5f; padding-bottom:16px; margin-bottom:20px; }
+    footer { border-top:1px solid #e5e7eb; padding-top:16px; margin-top:20px; text-align:center; }
+    h2 { margin:0 0 12px; font-size:10px; font-weight:800; color:#9ca3af; text-transform:uppercase; letter-spacing:0.12em; }
+    .row { display:flex; gap:8px; margin-bottom:6px; font-size:13px; }
+    .row dt { color:#9ca3af; flex-shrink:0; }
+    .row dd { margin:0; color:#374151; }
+    .grid-resumen { display:grid; grid-template-columns:1fr 1fr; gap:8px 24px; margin-bottom:20px; }
+    table { width:100%; border-collapse:collapse; border:1px solid #f3f4f6; margin-bottom:20px; }
+    th, td { padding:8px 12px; text-align:left; font-size:12px; vertical-align:top; }
+    thead tr { background:#f9fafb; }
+    th { font-size:10px; font-weight:800; color:#9ca3af; text-transform:uppercase; letter-spacing:0.05em; }
+    tbody tr { border-top:1px solid #f9fafb; }
+    .muted { color:#9ca3af; font-size:10px; }
+    .foot-note { font-size:11px; color:#9ca3af; margin-top:12px; }
+    .periodo { font-size:14px; font-weight:700; color:#1e3a5f; margin-bottom:20px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="sidebar"><span>REPORTE</span></div>
+    <div class="content">
+      <header>${hotelBlock(hotel)}</header>
+      <p class="periodo">Resumen general · reservas creadas hoy (${esc(formatFecha(hoy.fecha))})</p>
+
+      <h2>Resumen del día actual (reservas creadas hoy)</h2>
+      <dl class="grid-resumen">${resumenHoyRows}</dl>
+
+      <h2>Resumen del mes · ${esc(kpi.mesReferencia || 'Mes actual')}</h2>
+      <dl class="grid-resumen">${resumenMesRows}</dl>
+
+      <h2>Densidad de reserva por día de la semana</h2>
+      ${
+        densidadRows
+          ? `<table>
+              <thead><tr><th>Día</th><th style="text-align:center;">Reservas</th><th style="text-align:right;">% del mes</th></tr></thead>
+              <tbody>${densidadRows}</tbody>
+            </table>`
+          : '<p class="muted">Sin datos de densidad para el período.</p>'
+      }
+
+      <footer>
+        ${hotelBlock(hotel, true)}
+        <p class="foot-note">Documento generado el ${formatFechaHora(new Date())} · Gracias por su preferencia</p>
+      </footer>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function buildIndicadoresKpiReportHtml({ hotel, kpi }) {
+  const indicadorRows = [
+    ['RevPAR', kpi.revpar != null ? `S/ ${Number(kpi.revpar).toFixed(2)}` : '—', `${kpi.nochesVendidasMes ?? 0} noches vendidas`],
+    ['ADR', kpi.adr != null ? `S/ ${Number(kpi.adr).toFixed(2)}` : '—', `S/ ${Number(kpi.ingresoHabitacionesMes ?? 0).toFixed(2)} ingreso por noches`],
+    ['Pico de demanda', kpi.picoDemanda?.dia ? `${kpi.picoDemanda.dia} · ${kpi.picoDemanda.pct}%` : '—', `${kpi.reservasMes ?? 0} reservas en el mes`],
+    ['Tasa de cancelación', kpi.tasaCancelacion != null ? `${Number(kpi.tasaCancelacion).toFixed(2)}%` : '—', `${kpi.totalCanceladasMes ?? 0} cancelada(s) de ${kpi.totalReservasMes ?? 0} reservas`],
+    ['TMCR', kpi.tmcrEtiqueta || '—', `${kpi.reservasConTmcr ?? 0} reserva(s) medidas`],
+  ]
+    .map(([nombre, valor, detalle]) => `
+      <tr>
+        <td><strong>${esc(nombre)}</strong><br /><span class="muted">${esc(detalle)}</span></td>
+        <td style="text-align:right;font-weight:800;color:#1e3a5f;font-size:15px;">${esc(valor)}</td>
+      </tr>
+    `)
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Reporte de indicadores</title>
+  <style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; font-size:13px; color:#374151; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .wrap { display:flex; min-height:0; }
+    .sidebar { width:36px; background:#1e3a5f; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+    .sidebar span { color:#fff; font-weight:800; font-size:12px; letter-spacing:0.35em; writing-mode:vertical-rl; transform:rotate(180deg); }
+    .content { flex:1; padding:20px 24px; }
+    header { border-bottom:2px solid #1e3a5f; padding-bottom:16px; margin-bottom:20px; }
+    footer { border-top:1px solid #e5e7eb; padding-top:16px; margin-top:20px; text-align:center; }
+    h2 { margin:0 0 12px; font-size:10px; font-weight:800; color:#9ca3af; text-transform:uppercase; letter-spacing:0.12em; }
+    table { width:100%; border-collapse:collapse; border:1px solid #f3f4f6; margin-bottom:20px; }
+    th, td { padding:8px 12px; text-align:left; font-size:12px; vertical-align:top; }
+    thead tr { background:#f9fafb; }
+    th { font-size:10px; font-weight:800; color:#9ca3af; text-transform:uppercase; letter-spacing:0.05em; }
+    tbody tr { border-top:1px solid #f9fafb; }
+    .muted { color:#9ca3af; font-size:10px; }
+    .foot-note { font-size:11px; color:#9ca3af; margin-top:12px; }
+    .periodo { font-size:14px; font-weight:700; color:#1e3a5f; margin-bottom:20px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="sidebar"><span>REPORTE</span></div>
+    <div class="content">
+      <header>${hotelBlock(hotel)}</header>
+      <p class="periodo">Indicadores de gestión · ${esc(kpi.mesReferencia || 'Mes actual')}</p>
+
+      <h2>Indicadores hoteleros</h2>
+      <table>
+        <thead><tr><th>Indicador</th><th style="text-align:right;">Valor</th></tr></thead>
+        <tbody>${indicadorRows}</tbody>
+      </table>
+
+      <footer>
+        ${hotelBlock(hotel, true)}
+        <p class="foot-note">Documento generado el ${formatFechaHora(new Date())} · Gracias por su preferencia</p>
+      </footer>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printResumenGeneralReport(data) {
+  printHtmlDocument(buildResumenGeneralReportHtml(data));
+}
+
+export function printIndicadoresKpiReport(data) {
+  printHtmlDocument(buildIndicadoresKpiReportHtml(data));
+}
+
+/** @deprecated Use printResumenGeneralReport or printIndicadoresKpiReport */
 export function buildIndicadoresReportHtml({ hotel, stats, kpi }) {
   const densidadRows = (kpi.densidadDemanda || [])
     .map((d) => `
@@ -378,7 +555,7 @@ export function buildIndicadoresReportHtml({ hotel, stats, kpi }) {
     ['RevPAR', kpi.revpar != null ? `S/ ${Number(kpi.revpar).toFixed(2)}` : '—', `${kpi.nochesVendidasMes ?? 0} noches vendidas`],
     ['ADR', kpi.adr != null ? `S/ ${Number(kpi.adr).toFixed(2)}` : '—', `S/ ${Number(kpi.ingresoHabitacionesMes ?? 0).toFixed(2)} ingreso por noches`],
     ['Pico de demanda', kpi.picoDemanda?.dia ? `${kpi.picoDemanda.dia} · ${kpi.picoDemanda.pct}%` : '—', `${kpi.reservasMes ?? 0} reservas en el mes`],
-    ['Fiabilidad inventario', kpi.tasaErroresInventario != null ? `${Number(kpi.tasaErroresInventario).toFixed(2)}%` : '—', `${kpi.incidenciasInventario ?? 0} incidencia(s) de ${kpi.reservasEvaluadasErrores ?? 0} reservas`],
+    ['Tasa de cancelación', kpi.tasaCancelacion != null ? `${Number(kpi.tasaCancelacion).toFixed(2)}%` : '—', `${kpi.totalCanceladasMes ?? 0} cancelada(s) de ${kpi.totalReservasMes ?? 0} reservas`],
     ['TMCR', kpi.tmcrEtiqueta || '—', `${kpi.reservasConTmcr ?? 0} reserva(s) medidas`],
   ]
     .map(([nombre, valor, detalle]) => `
@@ -474,6 +651,17 @@ export function buildEstadisticasIngresosHtml({ hotel, data, periodo }) {
     `)
     .join('');
 
+  const reservaRows = (data.reservas || [])
+    .map((r) => `
+      <tr>
+        <td style="font-family:monospace;font-size:11px;font-weight:700;color:#6b7280;">${esc(r.codigo || r.id)}</td>
+        <td><strong>${esc(r.nombre_cliente)}</strong></td>
+        <td>${esc(r.habitacion_nombre || '—')}</td>
+        <td style="text-align:right;font-weight:800;color:#1e3a5f;">${fmtMonto(r.total)}</td>
+      </tr>
+    `)
+    .join('');
+
   return `<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -518,8 +706,8 @@ export function buildEstadisticasIngresosHtml({ hotel, data, periodo }) {
 
       <h2>Resumen del período</h2>
       <div class="kpi-grid">
-        <div class="kpi"><p>Ingreso máximo</p><strong class="highlight">${fmtMonto(data.ingresoMaximo)}</strong></div>
-        <div class="kpi"><p>Ingreso mínimo</p><strong>${fmtMonto(data.ingresoMinimo)}</strong></div>
+        <div class="kpi"><p>Monto máximo</p><strong class="highlight">${fmtMonto(data.ingresoMaximo)}</strong></div>
+        <div class="kpi"><p>Monto mínimo</p><strong>${fmtMonto(data.ingresoMinimo)}</strong></div>
         <div class="kpi"><p>Ingreso promedio diario</p><strong>${fmtMonto(data.ingresoPromedio)}</strong></div>
       </div>
       <p class="resumen"><strong>Ingreso total del período:</strong> ${fmtMonto(data.ingresoTotal)}</p>
@@ -539,6 +727,23 @@ export function buildEstadisticasIngresosHtml({ hotel, data, periodo }) {
               <tbody>${top3Rows}</tbody>
             </table>`
           : '<p style="color:#9ca3af;">No hay ingresos registrados en el período seleccionado.</p>'
+      }
+
+      <h2>Reservas del período</h2>
+      ${
+        reservaRows
+          ? `<table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Cliente</th>
+                  <th>Habitación</th>
+                  <th style="text-align:right;">Total</th>
+                </tr>
+              </thead>
+              <tbody>${reservaRows}</tbody>
+            </table>`
+          : '<p style="color:#9ca3af;">No hay reservas en el período seleccionado.</p>'
       }
 
       <footer>

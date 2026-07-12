@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { statsAPI, reservasAPI, hotelAPI } from '../../services/api';
 import { AdminPage } from '../../components/admin/AdminPage';
-import { printIndicadoresReport } from '../../utils/boletaPrint';
+import { printResumenGeneralReport, printIndicadoresKpiReport } from '../../utils/boletaPrint';
 
 const STATUS = {
   confirmada: { bg:'#dcfce7', color:'#16a34a' },
@@ -22,6 +22,14 @@ const FALLBACK_HOTEL = {
 
 const fmt = (n) =>
   Number(n ?? 0).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const formatFecha = (f) => {
+  if (!f) return '—';
+  const s = typeof f === 'string' ? f.slice(0, 10) : f;
+  const [y, m, d] = String(s).split('-');
+  if (!y || !m || !d) return s;
+  return `${d}/${m}/${y}`;
+};
 
 const formatFechaHora = (f) => {
   if (!f) return '—';
@@ -55,68 +63,7 @@ function HotelInfo({ hotel, compact = false }) {
   );
 }
 
-function IndicadoresReporteModal({ stats, kpi, onClose }) {
-  const [hotel, setHotel] = useState(null);
-  const [loadingHotel, setLoadingHotel] = useState(true);
-
-  useEffect(() => {
-    hotelAPI.getPublic()
-      .then(res => setHotel(res.data || FALLBACK_HOTEL))
-      .catch(() => setHotel(FALLBACK_HOTEL))
-      .finally(() => setLoadingHotel(false));
-  }, []);
-
-  const handlePrint = () => {
-    if (!hotel) return;
-    printIndicadoresReport({ hotel, stats, kpi });
-  };
-
-  const resumenGeneral = [
-    { icon: 'event_available', label: 'Total reservas', value: stats.totalReservas ?? '—' },
-    { icon: 'hotel', label: 'Habitaciones activas', value: stats.habitacionesActivas ?? '—' },
-    { icon: 'groups', label: 'Huéspedes del mes', value: stats.huespedesMes ?? '—' },
-    {
-      icon: 'payments',
-      label: 'Ingresos del mes',
-      value: stats.ingresosMes != null ? `S/ ${Number(stats.ingresosMes).toLocaleString('es-PE')}` : '—',
-    },
-  ];
-
-  const indicadoresDetalle = [
-    {
-      titulo: 'RevPAR',
-      subtitulo: 'Ingreso por habitación disponible',
-      valor: kpi.revpar != null ? `S/ ${fmt(kpi.revpar)}` : '—',
-      detalle: `${kpi.nochesVendidasMes ?? 0} noches vendidas en el mes`,
-    },
-    {
-      titulo: 'ADR',
-      subtitulo: 'Tarifa media diaria',
-      valor: kpi.adr != null ? `S/ ${fmt(kpi.adr)}` : '—',
-      detalle: `S/ ${fmt(kpi.ingresoHabitacionesMes)} ingreso por noches vendidas`,
-    },
-    {
-      titulo: 'Pico de demanda',
-      subtitulo: 'Densidad por día de la semana',
-      valor: kpi.picoDemanda?.dia ? `${kpi.picoDemanda.dia} · ${kpi.picoDemanda.pct}%` : '—',
-      detalle: `${kpi.reservasMes ?? 0} reservas registradas en el mes`,
-    },
-    {
-      titulo: 'Fiabilidad inventario',
-      subtitulo: 'Tasa de errores / overbooking',
-      valor: kpi.tasaErroresInventario != null ? `${fmt(kpi.tasaErroresInventario)}%` : '—',
-      detalle: `${kpi.incidenciasInventario ?? 0} incidencia(s) de ${kpi.reservasEvaluadasErrores ?? 0} reservas evaluadas`,
-    },
-    {
-      titulo: 'TMCR',
-      subtitulo: 'Tiempo medio para concretar una reserva',
-      valor: kpi.tmcrEtiqueta || '—',
-      detalle: `${kpi.reservasConTmcr ?? 0} reserva(s) con tiempo registrado`,
-    },
-  ];
-
-  const maxDensidad = Math.max(...(kpi.densidadDemanda || []).map(d => d.pct), 1);
-
+function ReporteModalShell({ title, onClose, onPrint, loadingHotel, children }) {
   return (
     <div
       className="fixed inset-0 flex items-end sm:items-center justify-center z-[70] p-0 sm:p-4 bg-black/50 backdrop-blur-sm"
@@ -130,7 +77,7 @@ function IndicadoresReporteModal({ stats, kpi, onClose }) {
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4 shrink-0">
-          <h3 className="text-lg font-black text-[#1e3a5f] tracking-wide">Reporte de indicadores</h3>
+          <h3 className="text-lg font-black text-[#1e3a5f] tracking-wide">{title}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -155,108 +102,7 @@ function IndicadoresReporteModal({ stats, kpi, onClose }) {
                   REPORTE
                 </span>
               </div>
-
-              <div className="flex-1 p-5 sm:p-8 flex flex-col">
-                <header className="border-b-2 border-[#1e3a5f] pb-5 mb-6">
-                  <HotelInfo hotel={hotel} />
-                </header>
-
-                <p className="text-sm font-bold text-[#1e3a5f] mb-6">
-                  Período: {kpi.mesReferencia || 'Mes actual'}
-                </p>
-
-                <section className="mb-6">
-                  <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">
-                    Resumen general
-                  </h4>
-                  <div className="grid grid-cols-2 gap-3">
-                    {resumenGeneral.map(item => (
-                      <div key={item.label} className="bg-gray-50 border border-gray-100 rounded-xl p-3">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="material-icons text-[#1e3a5f] text-base">{item.icon}</span>
-                          <span className="text-xs text-gray-400">{item.label}</span>
-                        </div>
-                        <p className="font-black text-[#1e3a5f] text-sm">{item.value}</p>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                <section className="mb-6">
-                  <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">
-                    Indicadores de gestión
-                  </h4>
-                  <div className="border border-gray-100 rounded-xl overflow-hidden">
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="bg-gray-50 text-left text-xs font-black text-gray-400 uppercase tracking-wider">
-                          <th className="px-4 py-2.5">Indicador</th>
-                          <th className="px-4 py-2.5 text-right">Valor</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {indicadoresDetalle.map(ind => (
-                          <tr key={ind.titulo} className="border-t border-gray-50">
-                            <td className="px-4 py-3">
-                              <p className="font-bold text-gray-800">{ind.titulo}</p>
-                              <p className="text-xs text-gray-400">{ind.subtitulo}</p>
-                              <p className="text-xs text-gray-300 mt-0.5">{ind.detalle}</p>
-                            </td>
-                            <td className="px-4 py-3 text-right font-black text-[#1e3a5f] whitespace-nowrap">
-                              {ind.valor}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-
-                {kpi.densidadDemanda?.length > 0 && (
-                  <section className="mb-6">
-                    <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">
-                      Densidad de reserva por día
-                    </h4>
-                    <div className="border border-gray-100 rounded-xl overflow-hidden">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="bg-gray-50 text-left text-xs font-black text-gray-400 uppercase tracking-wider">
-                            <th className="px-4 py-2.5">Día</th>
-                            <th className="px-4 py-2.5 text-center">Reservas</th>
-                            <th className="px-4 py-2.5 text-right">% del mes</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {kpi.densidadDemanda.map(d => (
-                            <tr key={d.dia} className="border-t border-gray-50">
-                              <td className="px-4 py-2.5 font-semibold text-gray-700">{d.dia}</td>
-                              <td className="px-4 py-2.5 text-center text-gray-600">{d.total}</td>
-                              <td className="px-4 py-2.5 text-right">
-                                <div className="flex items-center justify-end gap-2">
-                                  <div className="w-16 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                                    <div
-                                      className="h-full rounded-full bg-[#7c3aed]"
-                                      style={{ width: `${Math.max(4, (d.pct / maxDensidad) * 100)}%` }}
-                                    />
-                                  </div>
-                                  <span className="font-bold text-[#1e3a5f] w-10 text-right">{d.pct}%</span>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
-                )}
-
-                <footer className="mt-auto pt-5 border-t border-gray-100 text-center">
-                  <HotelInfo hotel={hotel} compact />
-                  <p className="text-xs text-gray-400 mt-3">
-                    Documento generado el {formatFechaHora(new Date())} · Gracias por su preferencia
-                  </p>
-                </footer>
-              </div>
+              <div className="flex-1 p-5 sm:p-8 flex flex-col">{children}</div>
             </div>
           )}
         </div>
@@ -265,7 +111,7 @@ function IndicadoresReporteModal({ stats, kpi, onClose }) {
           <div className="border-t border-gray-100 px-5 py-4 flex gap-3 shrink-0">
             <button
               type="button"
-              onClick={handlePrint}
+              onClick={onPrint}
               className="flex-1 flex items-center justify-center gap-2 border border-gray-200 text-gray-600 hover:bg-gray-50 text-sm font-bold rounded-xl transition-colors py-3"
             >
               <span className="material-icons text-base">print</span>
@@ -285,12 +131,255 @@ function IndicadoresReporteModal({ stats, kpi, onClose }) {
   );
 }
 
+function useReporteHotel() {
+  const [hotel, setHotel] = useState(null);
+  const [loadingHotel, setLoadingHotel] = useState(true);
+
+  useEffect(() => {
+    hotelAPI.getPublic()
+      .then(res => setHotel(res.data || FALLBACK_HOTEL))
+      .catch(() => setHotel(FALLBACK_HOTEL))
+      .finally(() => setLoadingHotel(false));
+  }, []);
+
+  return { hotel, loadingHotel };
+}
+
+function ResumenGeneralReporteModal({ stats, kpi, onClose }) {
+  const { hotel, loadingHotel } = useReporteHotel();
+  const hoy = stats.resumenHoy || {};
+  const mes = stats.resumenMes || {};
+
+  const handlePrint = () => {
+    if (!hotel) return;
+    printResumenGeneralReport({ hotel, stats, kpi });
+  };
+
+  const resumenHoyItems = [
+    { icon: 'today', label: 'Fecha', value: formatFecha(hoy.fecha) },
+    { icon: 'event_available', label: 'Reservas creadas', value: hoy.totalReservas ?? '—' },
+    { icon: 'check_circle', label: 'Sin cancelar', value: hoy.reservasEfectivas ?? '—' },
+    { icon: 'groups', label: 'Huéspedes', value: hoy.huespedes ?? '—' },
+    {
+      icon: 'payments',
+      label: 'Ingresos',
+      value: hoy.ingresos != null ? `S/ ${Number(hoy.ingresos).toLocaleString('es-PE')}` : '—',
+    },
+    { icon: 'cancel', label: 'Canceladas', value: hoy.canceladas ?? '—' },
+  ];
+
+  const resumenMesItems = [
+    { icon: 'event_available', label: 'Total reservas', value: mes.totalReservas ?? stats.totalReservas ?? '—' },
+    { icon: 'check_circle', label: 'Reservas activas', value: mes.reservasActivas ?? '—' },
+    { icon: 'hotel', label: 'Habitaciones activas', value: stats.habitacionesActivas ?? '—' },
+    { icon: 'groups', label: 'Huéspedes', value: mes.huespedes ?? stats.huespedesMes ?? '—' },
+    {
+      icon: 'payments',
+      label: 'Ingresos',
+      value: mes.ingresos != null
+        ? `S/ ${Number(mes.ingresos).toLocaleString('es-PE')}`
+        : stats.ingresosMes != null
+          ? `S/ ${Number(stats.ingresosMes).toLocaleString('es-PE')}`
+          : '—',
+    },
+    { icon: 'cancel', label: 'Canceladas', value: mes.canceladas ?? '—' },
+  ];
+
+  const maxDensidad = Math.max(...(kpi.densidadDemanda || []).map(d => d.pct), 1);
+
+  return (
+    <ReporteModalShell
+      title="Reporte resumen general"
+      onClose={onClose}
+      onPrint={handlePrint}
+      loadingHotel={loadingHotel}
+    >
+      <header className="border-b-2 border-[#1e3a5f] pb-5 mb-6">
+        <HotelInfo hotel={hotel} />
+      </header>
+
+      <section className="mb-6">
+        <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">
+          Resumen del día actual · reservas creadas hoy ({formatFecha(hoy.fecha)})
+        </h4>
+        <div className="grid grid-cols-2 gap-3">
+          {resumenHoyItems.map(item => (
+            <div key={item.label} className="bg-gray-50 border border-gray-100 rounded-xl p-3">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="material-icons text-[#1e3a5f] text-base">{item.icon}</span>
+                <span className="text-xs text-gray-400">{item.label}</span>
+              </div>
+              <p className="font-black text-[#1e3a5f] text-sm">{item.value}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="mb-6">
+        <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">
+          Resumen del mes · {kpi.mesReferencia || 'mes actual'}
+        </h4>
+        <div className="grid grid-cols-2 gap-3">
+          {resumenMesItems.map(item => (
+            <div key={item.label} className="bg-gray-50 border border-gray-100 rounded-xl p-3">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="material-icons text-[#1e3a5f] text-base">{item.icon}</span>
+                <span className="text-xs text-gray-400">{item.label}</span>
+              </div>
+              <p className="font-black text-[#1e3a5f] text-sm">{item.value}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {kpi.densidadDemanda?.length > 0 && (
+        <section className="mb-6">
+          <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">
+            Densidad de reserva por día
+          </h4>
+          <div className="border border-gray-100 rounded-xl overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-gray-50 text-left text-xs font-black text-gray-400 uppercase tracking-wider">
+                  <th className="px-4 py-2.5">Día</th>
+                  <th className="px-4 py-2.5 text-center">Reservas</th>
+                  <th className="px-4 py-2.5 text-right">% del mes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {kpi.densidadDemanda.map(d => (
+                  <tr key={d.dia} className="border-t border-gray-50">
+                    <td className="px-4 py-2.5 font-semibold text-gray-700">{d.dia}</td>
+                    <td className="px-4 py-2.5 text-center text-gray-600">{d.total}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        <div className="w-16 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#7c3aed]"
+                            style={{ width: `${Math.max(4, (d.pct / maxDensidad) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="font-bold text-[#1e3a5f] w-10 text-right">{d.pct}%</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <footer className="mt-auto pt-5 border-t border-gray-100 text-center">
+        <HotelInfo hotel={hotel} compact />
+        <p className="text-xs text-gray-400 mt-3">
+          Documento generado el {formatFechaHora(new Date())} · Gracias por su preferencia
+        </p>
+      </footer>
+    </ReporteModalShell>
+  );
+}
+
+function IndicadoresKpiReporteModal({ kpi, onClose }) {
+  const { hotel, loadingHotel } = useReporteHotel();
+
+  const handlePrint = () => {
+    if (!hotel) return;
+    printIndicadoresKpiReport({ hotel, kpi });
+  };
+
+  const indicadoresDetalle = [
+    {
+      titulo: 'RevPAR',
+      subtitulo: 'Ingreso por habitación disponible',
+      valor: kpi.revpar != null ? `S/ ${fmt(kpi.revpar)}` : '—',
+      detalle: `${kpi.nochesVendidasMes ?? 0} noches vendidas en el mes`,
+    },
+    {
+      titulo: 'ADR',
+      subtitulo: 'Tarifa media diaria',
+      valor: kpi.adr != null ? `S/ ${fmt(kpi.adr)}` : '—',
+      detalle: `S/ ${fmt(kpi.ingresoHabitacionesMes)} ingreso por noches vendidas`,
+    },
+    {
+      titulo: 'Pico de demanda',
+      subtitulo: 'Densidad por día de la semana',
+      valor: kpi.picoDemanda?.dia ? `${kpi.picoDemanda.dia} · ${kpi.picoDemanda.pct}%` : '—',
+      detalle: `${kpi.reservasMes ?? 0} reservas registradas en el mes`,
+    },
+    {
+      titulo: 'Tasa de cancelación',
+      subtitulo: 'Canceladas sobre total de reservas del mes',
+      valor: kpi.tasaCancelacion != null ? `${fmt(kpi.tasaCancelacion)}%` : '—',
+      detalle: `${kpi.totalCanceladasMes ?? 0} cancelada(s) de ${kpi.totalReservasMes ?? 0} reservas`,
+    },
+    {
+      titulo: 'TMCR',
+      subtitulo: 'Tiempo medio para concretar una reserva',
+      valor: kpi.tmcrEtiqueta || '—',
+      detalle: `${kpi.reservasConTmcr ?? 0} reserva(s) con tiempo registrado`,
+    },
+  ];
+
+  return (
+    <ReporteModalShell
+      title="Reporte de indicadores"
+      onClose={onClose}
+      onPrint={handlePrint}
+      loadingHotel={loadingHotel}
+    >
+      <header className="border-b-2 border-[#1e3a5f] pb-5 mb-6">
+        <HotelInfo hotel={hotel} />
+      </header>
+
+      <p className="text-sm font-bold text-[#1e3a5f] mb-6">
+        Indicadores de gestión · {kpi.mesReferencia || 'Mes actual'}
+      </p>
+
+      <section className="mb-6">
+        <div className="border border-gray-100 rounded-xl overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-gray-50 text-left text-xs font-black text-gray-400 uppercase tracking-wider">
+                <th className="px-4 py-2.5">Indicador</th>
+                <th className="px-4 py-2.5 text-right">Valor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {indicadoresDetalle.map(ind => (
+                <tr key={ind.titulo} className="border-t border-gray-50">
+                  <td className="px-4 py-3">
+                    <p className="font-bold text-gray-800">{ind.titulo}</p>
+                    <p className="text-xs text-gray-400">{ind.subtitulo}</p>
+                    <p className="text-xs text-gray-300 mt-0.5">{ind.detalle}</p>
+                  </td>
+                  <td className="px-4 py-3 text-right font-black text-[#1e3a5f] whitespace-nowrap">
+                    {ind.valor}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer className="mt-auto pt-5 border-t border-gray-100 text-center">
+        <HotelInfo hotel={hotel} compact />
+        <p className="text-xs text-gray-400 mt-3">
+          Documento generado el {formatFechaHora(new Date())} · Gracias por su preferencia
+        </p>
+      </footer>
+    </ReporteModalShell>
+  );
+}
+
 export function AdminDashboard() {
   const navigate = useNavigate();
   const [stats,     setStats]     = useState({});
   const [recientes, setRecientes] = useState([]);
   const [loading,   setLoading]   = useState(true);
-  const [showReporte, setShowReporte] = useState(false);
+  const [showReporteGeneral, setShowReporteGeneral] = useState(false);
+  const [showReporteIndicadores, setShowReporteIndicadores] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -344,14 +433,14 @@ export function AdminDashboard() {
       chart: kpi.densidadDemanda,
     },
     {
-      label: 'Fiabilidad inventario',
-      sublabel: 'Tasa de errores / overbooking',
-      value: kpi.tasaErroresInventario != null ? `${fmt(kpi.tasaErroresInventario)}%` : '—',
-      icon: 'verified_user',
-      bg: kpi.tasaErroresInventario > 0 ? '#fef2f2' : '#fffbeb',
-      color: kpi.tasaErroresInventario > 0 ? '#dc2626' : '#d97706',
-      detail: kpi.incidenciasInventario != null
-        ? `${kpi.incidenciasInventario} incidencia(s) de ${kpi.reservasEvaluadasErrores ?? 0} reservas`
+      label: 'Tasa de cancelación',
+      sublabel: 'Canceladas sobre total de reservas del mes',
+      value: kpi.tasaCancelacion != null ? `${fmt(kpi.tasaCancelacion)}%` : '—',
+      icon: 'cancel',
+      bg: kpi.tasaCancelacion > 0 ? '#fef2f2' : '#fffbeb',
+      color: kpi.tasaCancelacion > 0 ? '#dc2626' : '#d97706',
+      detail: kpi.totalCanceladasMes != null
+        ? `${kpi.totalCanceladasMes} cancelada(s) de ${kpi.totalReservasMes ?? 0} reservas`
         : null,
     },
     {
@@ -383,7 +472,7 @@ export function AdminDashboard() {
         </div>
         <button
           type="button"
-          onClick={() => setShowReporte(true)}
+          onClick={() => setShowReporteGeneral(true)}
           className="inline-flex items-center justify-center gap-2 bg-[#1e3a5f] hover:bg-[#16304f] text-white text-sm font-bold rounded-xl transition-colors px-5 py-3 shrink-0"
         >
           <span className="material-icons text-base">summarize</span>
@@ -411,9 +500,19 @@ export function AdminDashboard() {
       </div>
 
       <div>
-        <h2 className="text-sm font-black text-gray-400 uppercase tracking-widest mb-3">
-          Indicadores de gestión · {kpi.mesReferencia || 'mes actual'}
-        </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+          <h2 className="text-sm font-black text-gray-400 uppercase tracking-widest">
+            Indicadores de gestión · {kpi.mesReferencia || 'mes actual'}
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowReporteIndicadores(true)}
+            className="inline-flex items-center justify-center gap-2 bg-[#1e3a5f] hover:bg-[#16304f] text-white text-sm font-bold rounded-xl transition-colors px-5 py-2.5 shrink-0"
+          >
+            <span className="material-icons text-base">summarize</span>
+            Generar reporte
+          </button>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 sm:gap-5">
           {indicadores.map((ind, i) => (
             <motion.div
@@ -535,11 +634,18 @@ export function AdminDashboard() {
         </div>
       </div>
 
-      {showReporte && (
-        <IndicadoresReporteModal
+      {showReporteGeneral && (
+        <ResumenGeneralReporteModal
           stats={stats}
           kpi={kpi}
-          onClose={() => setShowReporte(false)}
+          onClose={() => setShowReporteGeneral(false)}
+        />
+      )}
+
+      {showReporteIndicadores && (
+        <IndicadoresKpiReporteModal
+          kpi={kpi}
+          onClose={() => setShowReporteIndicadores(false)}
         />
       )}
     </AdminPage>

@@ -1,0 +1,2 @@
+# Imagen oficial de MySQL; el esquema se carga desde ./db/init
+# No se usa un Dockerfile propio: MySQL se configura vía docker-compose.

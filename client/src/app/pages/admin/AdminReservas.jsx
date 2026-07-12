@@ -113,6 +113,40 @@ function HotelInfo({ hotel, compact = false }) {
   );
 }
 
+function EstadisticasReservasTable({ rows }) {
+  return (
+    <table className="w-full min-w-[520px] border-collapse text-sm">
+      <thead>
+        <tr className="bg-gray-50 border-b border-gray-100">
+          {['Código', 'Cliente', 'Habitación', 'Total'].map(h => (
+            <th key={h} className="text-left font-black text-gray-400 uppercase tracking-widest text-xs px-3 sm:px-5 py-3.5 whitespace-nowrap">
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(r => (
+          <tr key={r.id} className="hover:bg-gray-50 transition-colors border-b border-gray-50">
+            <td className="px-3 sm:px-5 py-4">
+              <span className="font-mono text-xs font-bold text-gray-500">{r.codigo || r.id}</span>
+            </td>
+            <td className="px-3 sm:px-5 py-4 min-w-[140px]">
+              <p className="font-bold text-gray-800">{r.nombre_cliente}</p>
+            </td>
+            <td className="px-3 sm:px-5 py-4 text-gray-500 max-w-[200px]">
+              <span className="line-clamp-2">{r.habitacion_nombre || '—'}</span>
+            </td>
+            <td className="px-3 sm:px-5 py-4 whitespace-nowrap">
+              <span className="font-black text-[#1e3a5f]">S/ {fmtMonto(r.total)}</span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function ReservasTable({ rows, showActions, onVer, onCancelar }) {
   const headers = showActions
     ? ['Código','Cliente','Habitación','Fechas','Total','Estado','Acciones']
@@ -423,8 +457,8 @@ function EstadisticasReporteModal({ data, dateFrom, dateTo, onClose }) {
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {[
-                      { label: 'Ingreso máximo', value: data.ingresoMaximo, highlight: true },
-                      { label: 'Ingreso mínimo', value: data.ingresoMinimo },
+                      { label: 'Monto máximo', value: data.ingresoMaximo, highlight: true },
+                      { label: 'Monto mínimo', value: data.ingresoMinimo },
                       { label: 'Ingreso promedio diario', value: data.ingresoPromedio },
                     ].map(item => (
                       <div key={item.label} className="bg-[#1e3a5f]/5 border border-[#1e3a5f]/10 rounded-xl p-4 text-center">
@@ -471,6 +505,21 @@ function EstadisticasReporteModal({ data, dateFrom, dateTo, onClose }) {
                   ) : (
                     <p className="text-sm text-gray-400 bg-gray-50 rounded-xl px-4 py-3">
                       No hay ingresos registrados en el período seleccionado.
+                    </p>
+                  )}
+                </section>
+
+                <section className="mb-6">
+                  <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">
+                    Reservas del período
+                  </h4>
+                  {data.reservas?.length > 0 ? (
+                    <div className="border border-gray-100 rounded-xl overflow-x-auto">
+                      <EstadisticasReservasTable rows={data.reservas} />
+                    </div>
+                  ) : (
+                    <p className="text-sm text-gray-400 bg-gray-50 rounded-xl px-4 py-3">
+                      No hay reservas en el período seleccionado.
                     </p>
                   )}
                 </section>
@@ -540,8 +589,8 @@ function VistaEstadisticas({ data, loading, error, dateFrom, dateTo }) {
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {[
-          { label: 'Ingreso máximo', value: data.ingresoMaximo, icon: 'trending_up', color: '#f59e0b', bg: '#fffbeb' },
-          { label: 'Ingreso mínimo', value: data.ingresoMinimo, icon: 'trending_down', color: '#1e3a5f', bg: '#eff6ff' },
+          { label: 'Monto máximo', value: data.ingresoMaximo, icon: 'trending_up', color: '#f59e0b', bg: '#fffbeb' },
+          { label: 'Monto mínimo', value: data.ingresoMinimo, icon: 'trending_down', color: '#1e3a5f', bg: '#eff6ff' },
           { label: 'Promedio diario', value: data.ingresoPromedio, icon: 'functions', color: '#16a34a', bg: '#f0fdf4' },
         ].map(item => (
           <div key={item.label} className="bg-white border border-gray-100 rounded-2xl p-5 shadow-sm">
@@ -586,6 +635,22 @@ function VistaEstadisticas({ data, loading, error, dateFrom, dateTo }) {
         ) : (
           <p className="text-sm text-gray-400 bg-gray-50 rounded-xl px-4 py-6 text-center">
             No hay ingresos en {statsPeriodoLabel(dateFrom, dateTo, data)}
+          </p>
+        )}
+      </div>
+
+      <div>
+        <h3 className="text-sm font-black text-[#1e3a5f] tracking-wide mb-4 flex items-center gap-2">
+          <span className="material-icons text-base">receipt_long</span>
+          Reservas del período
+        </h3>
+        {data.reservas?.length > 0 ? (
+          <div className="overflow-x-auto border border-gray-100 rounded-2xl">
+            <EstadisticasReservasTable rows={data.reservas} />
+          </div>
+        ) : (
+          <p className="text-sm text-gray-400 bg-gray-50 rounded-xl px-4 py-6 text-center">
+            No hay reservas en {statsPeriodoLabel(dateFrom, dateTo, data)}
           </p>
         )}
       </div>
